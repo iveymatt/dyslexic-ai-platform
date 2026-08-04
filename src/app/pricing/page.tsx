@@ -1,17 +1,94 @@
 'use client';
 
-import { useState } from 'react';
+import { useState, Suspense } from 'react';
+import { useRouter, useSearchParams } from 'next/navigation';
 import { TIER_CONFIGS } from '@/lib/schemas/tiers';
 import type { SubscriptionTier } from '@/types';
 
-export default function PricingPage() {
+function PricingContent() {
   const [annual, setAnnual] = useState(false);
+  const [loading, setLoading] = useState<string | null>(null);
+  const router = useRouter();
+  const searchParams = useSearchParams();
+
+  const success = searchParams.get('success');
+  const canceled = searchParams.get('canceled');
 
   const tiers: SubscriptionTier[] = ['free', 'pro', 'founder', 'team'];
+
+  async function handleSubscribe(tierId: SubscriptionTier) {
+    if (tierId === 'free') {
+      router.push('/');
+      return;
+    }
+    if (tierId === 'team') {
+      // Team tier — open contact form or mailto
+      window.location.href = 'mailto:hello@dyslexic.ai?subject=Team Plan Inquiry';
+      return;
+    }
+
+    setLoading(tierId);
+    try {
+      const res = await fetch('/api/checkout', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ tier: tierId, annual }),
+      });
+
+      const data = await res.json();
+
+      if (!res.ok) {
+        throw new Error(data.error || 'Checkout failed');
+      }
+
+      // Redirect to Stripe Checkout
+      window.location.href = data.url;
+    } catch (err) {
+      console.error('Checkout error:', err);
+      alert(err instanceof Error ? err.message : 'Something went wrong. Please try again.');
+    } finally {
+      setLoading(null);
+    }
+  }
+
+  async function handleManageSubscription() {
+    setLoading('manage');
+    try {
+      const res = await fetch('/api/portal', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+      });
+
+      const data = await res.json();
+
+      if (!res.ok) {
+        throw new Error(data.error || 'Failed to open portal');
+      }
+
+      window.location.href = data.url;
+    } catch (err) {
+      console.error('Portal error:', err);
+      alert(err instanceof Error ? err.message : 'Something went wrong.');
+    } finally {
+      setLoading(null);
+    }
+  }
 
   return (
     <div className="min-h-screen bg-[#0a0a0a] py-16 px-4">
       <div className="max-w-6xl mx-auto">
+        {/* Status banners */}
+        {success && (
+          <div className="mb-8 p-4 rounded-xl bg-[#19ef22]/10 border border-[#19ef22]/30 text-center">
+            <p className="text-[#19ef22] font-medium">Welcome to your new plan! Your subscription is now active.</p>
+          </div>
+        )}
+        {canceled && (
+          <div className="mb-8 p-4 rounded-xl bg-yellow-500/10 border border-yellow-500/30 text-center">
+            <p className="text-yellow-400 font-medium">Checkout was canceled. No charges were made.</p>
+          </div>
+        )}
+
         {/* Header */}
         <div className="text-center mb-12">
           <a href="/" className="text-sm text-gray-500 hover:text-gray-300 mb-4 inline-block">
@@ -55,6 +132,7 @@ export default function PricingPage() {
               ? Math.round(tier.annualPrice / 12)
               : tier.monthlyPrice;
             const isPopular = tierId === 'pro';
+            const isLoading = loading === tierId;
 
             return (
               <div
@@ -104,7 +182,9 @@ export default function PricingPage() {
                 </ul>
 
                 <button
-                  className={`w-full py-2.5 rounded-lg font-medium transition-all ${
+                  onClick={() => handleSubscribe(tierId)}
+                  disabled={isLoading}
+                  className={`w-full py-2.5 rounded-lg font-medium transition-all disabled:opacity-50 disabled:cursor-not-allowed ${
                     isPopular
                       ? 'gradient-primary text-white hover:opacity-90'
                       : tierId === 'free'
@@ -112,11 +192,28 @@ export default function PricingPage() {
                         : 'bg-[#252540] text-white hover:bg-[#2a2a5a]'
                   }`}
                 >
-                  {tierId === 'free' ? 'Get Started' : tierId === 'team' ? 'Contact Sales' : 'Subscribe'}
+                  {isLoading
+                    ? 'Redirecting...'
+                    : tierId === 'free'
+                      ? 'Get Started'
+                      : tierId === 'team'
+                        ? 'Contact Sales'
+                        : 'Subscribe'}
                 </button>
               </div>
             );
           })}
+        </div>
+
+        {/* Manage subscription */}
+        <div className="mt-8 text-center">
+          <button
+            onClick={handleManageSubscription}
+            disabled={loading === 'manage'}
+            className="text-sm text-gray-500 hover:text-gray-300 underline underline-offset-4 disabled:opacity-50"
+          >
+            {loading === 'manage' ? 'Opening...' : 'Manage existing subscription'}
+          </button>
         </div>
 
         {/* Enterprise CTA */}
@@ -128,9 +225,12 @@ export default function PricingPage() {
             Custom agents, white-label deployment, API access, SSO, and dedicated support.
             Built for organizations supporting neurodivergent teams and students.
           </p>
-          <button className="px-6 py-2.5 rounded-lg gradient-primary text-white font-medium hover:opacity-90 transition-opacity">
+          <a
+            href="mailto:hello@dyslexic.ai?subject=Enterprise Inquiry"
+            className="inline-block px-6 py-2.5 rounded-lg gradient-primary text-white font-medium hover:opacity-90 transition-opacity"
+          >
             Talk to Us
-          </button>
+          </a>
         </div>
 
         {/* FAQ */}
@@ -174,5 +274,13 @@ export default function PricingPage() {
         </div>
       </div>
     </div>
+  );
+}
+
+export default function PricingPage() {
+  return (
+    <Suspense fallback={<div className="min-h-screen bg-[#0a0a0a]" />}>
+      <PricingContent />
+    </Suspense>
   );
 }
